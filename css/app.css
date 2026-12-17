@@ -641,3 +641,82 @@ code, pre { font-family: var(--mono); }
 .sc-meta .spacer { flex: 1; }
 .sc-ctx { overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 .sc-line { white-space: nowrap; }
+
+/* ---------- review findings ---------- */
+.row-tip { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.ins-seg { position: sticky; top: 0; z-index: 2; align-items: center; margin: 0 0 4px; }
+.tab-insights .insights { padding: 0 14px 4px; }
+.tab-insights .ins-h { padding: 0 14px; }
+.tab-insights .muted-rules { padding: 0 14px 30px; }
+.ins-seg .spacer { flex: 1; }
+.ins-h { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 8px; display: flex; gap: 8px; align-items: center; }
+.ins-h:first-of-type { margin-top: 4px; }
+.ins-h .count { background: var(--panel-3); border-radius: 9px; padding: 0 7px; font-size: 11px; color: var(--text); letter-spacing: 0; }
+.insights li { display: flex; align-items: flex-start; gap: 10px; }
+.ins-body { flex: 1; min-width: 0; }
+.ins-side { display: flex; gap: 10px; align-items: center; flex: none; white-space: nowrap; }
+.why { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.why summary { cursor: pointer; color: var(--accent); font-size: 11.5px; width: max-content; list-style: none; }
+.why summary::-webkit-details-marker { display: none; }
+.why summary::before { content: '▸ '; }
+.why[open] summary::before { content: '▾ '; }
+.why[open] { padding-bottom: 2px; }
+.mute { border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 11px; padding: 0; }
+.mute:hover { color: var(--text); text-decoration: underline; }
+.muted-rules { margin-top: 18px; color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.muted-rules .chip { cursor: pointer; --k: var(--faint); }
+
+/* ---------- summary tab ---------- */
+.sumtab { max-width: 980px; }
+.sum-toc { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 2px 0 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px; font-size: 12.5px; }
+.sum-unit { padding: 2px 0 22px; margin-bottom: 18px; border-bottom: 1px solid var(--border); scroll-margin-top: 8px; }
+.sum-unit:last-child { border-bottom: 0; }
+.sum-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.sum-title h2 { margin: 0; font: 600 17px var(--mono); }
+.sum-title h2 .lnk { color: var(--text); text-decoration: none; }
+.sum-title h2 .lnk:hover { color: var(--accent); }
+.sum-kind { font: 700 10px var(--sans); text-transform: uppercase; letter-spacing: .07em; padding: 2px 7px; border-radius: 4px;
+  color: var(--k, var(--muted)); background: color-mix(in srgb, var(--k, var(--muted)) 14%, transparent); border: 1px solid color-mix(in srgb, var(--k, var(--muted)) 40%, transparent); }
+.sum-params { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sum-params .param { font: 12px var(--mono); background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 7px; color: var(--muted); }
+.sum-params .param b { color: var(--t-var, var(--text)); font-weight: 500; }
+.sum-params .param i { color: var(--c-tran); font-style: normal; }
+.sum-head { font-size: 14.5px; line-height: 1.85; margin: 12px 0 14px; max-width: 900px; }
+.sum-head .chip, .sum-steps .chip, .sum-tran .chip { vertical-align: 1px; }
+.sumtab h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 18px 0 8px; }
+.sum-review { border: 1px solid var(--border); border-left: 3px solid var(--faint); border-radius: 8px; padding: 8px 12px; background: var(--panel-2); font-size: 13px; }
+.sum-review.has-warn { border-left-color: var(--c-drop); }
+.sum-review-h { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.sum-review-h .spacer { flex: 1; }
+.sum-review ul { list-style: none; margin: 0; padding: 0; }
+.sum-review li { padding: 3px 0; line-height: 1.5; }
+.sum-review li.ins-warn { color: var(--text); }
+.sum-review li.ins-info { color: var(--muted); }
+.pill { font-size: 11.5px; padding: 1px 8px; border-radius: 10px; background: var(--panel-3); color: var(--muted); }
+.pill.warn { background: color-mix(in srgb, var(--c-drop) 18%, transparent); color: var(--c-drop); }
+.sum-steps { margin: 0; padding-left: 26px; font-size: 13.5px; line-height: 1.75; }
+.sum-steps li { padding: 3px 0 4px; }
+.sum-steps li::marker { color: var(--faint); font: 12px var(--mono); }
+.sum-part { }
+.sum-then::before { content: ' → '; color: var(--faint); }
+.sum-where { font: 11.5px var(--mono); color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 5px;
+  max-width: 340px; display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: -3px; }
+.sum-ln { font: 11.5px var(--mono); margin-left: 2px; }
+.sum-tags { margin-left: 6px; }
+.sum-tag { font-size: 11px; padding: 0 7px; border-radius: 9px; margin-right: 4px; white-space: nowrap; background: var(--panel-3); color: var(--muted); }
+.sum-tag.t-if, .sum-tag.t-else { background: color-mix(in srgb, var(--c-update) 16%, transparent); color: var(--c-update); }
+.sum-tag.t-loop { background: color-mix(in srgb, var(--c-merge) 16%, transparent); color: var(--c-merge); }
+.sum-tag.t-catch { background: color-mix(in srgb, var(--c-drop) 16%, transparent); color: var(--c-drop); }
+.sum-tran { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.8; }
+.sum-facts { display: grid; grid-template-columns: 110px 1fr; gap: 8px 14px; font-size: 13px; align-items: start; }
+.fact-h { color: var(--muted); font-size: 12px; padding-top: 3px; }
+.fact-v { display: flex; flex-direction: column; gap: 4px; }
+.fact-v:not(:has(.sum-w)) { flex-direction: row; flex-wrap: wrap; gap: 5px; }
+.sum-w { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.sum-unit .sum-kind.k-proc { --k: var(--k-proc, #a78bfa); }
+.sum-unit .sum-kind.k-trigger { --k: var(--c-tran); }
+.sum-unit .sum-kind.k-view { --k: var(--k-view, #34d399); }
+.sum-unit .sum-kind.k-function { --k: var(--k-function, #60a5fa); }
+
+.tab-summary { padding: 16px 20px 40px; }
+.sum-title h2 .lnk { font: inherit; }

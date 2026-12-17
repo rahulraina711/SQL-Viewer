@@ -38,12 +38,13 @@ It prints the address to open on other devices on the same network (for example 
 | View | What it shows |
 |---|---|
 | **Code** (left) | Syntax-highlighted source. A gutter badge on each statement (`INS`, `UPD`, `DEL`, `MRG`, `CRT`, `DRP`, `INTO`…) and a colored bar show what each block of code does. Click a line to select its statement; double-click a table name to focus on it. |
+| **Summary** | Each procedure, function, trigger and view in plain English: what it changes, reads, calls and returns; a numbered step-by-step list (with WHERE conditions, IF/loop/error context and line links); how transactions and errors are handled; and its review findings. |
 | **Flow** | Each statement in order, indented under its `IF` / `ELSE` / `WHILE` / `TRY` / `CATCH` / procedure. Every row reads as *operation → target ← sources*, with columns, MERGE actions, OUTPUT INTO and warnings. |
 | **Lifecycle** | One swimlane per object (#temp, ##global, @table var, TVP, cursor, table). Columns are statements. Each lane shows where the object is created, inserted into, updated, deleted from, read and dropped. A bar shows how long it exists; a fading bar means it is never dropped. |
 | **Data flow** | A graph from source tables through staging tables to final targets, including `INSERT … EXEC` procedure outputs and result sets returned to the caller. Scroll to zoom, drag to pan. **Click a block** to open a side panel with the full SQL that fills, changes, drops and reads it (grouped, highlighted, including statements in called procs and triggers in other files). **Click an arrow** to see just the statements that move data along it. `‹ ›` or `↑ ↓` step through them and jump the code pane to each; drag the panel edge to resize it. |
 | **Objects** | A table of every object with its kind, created/dropped line, and counts of inserts, updates, deletes, merges, truncates and reads. |
 | **Project** | Every procedure, function, trigger and view across the loaded files, with *called by*, *calls*, *writes* and *reads*. |
-| **Insights** | UPDATE or DELETE without WHERE on a permanent table, temp tables used after DROP or never created, created twice, global temps or cursors never dropped/deallocated, unresolvable dynamic SQL, transactions without COMMIT or ROLLBACK, and memory-optimized objects. |
+| **Insights** | Review findings grouped as *Likely bugs*, *Data safety & errors*, *Performance*, *Maintainability*, *Temp tables & cursors* and *Notes*. Each has a line link and a *why* explaining the risk and the fix; *mute* hides a rule you don't care about (remembered in the browser). Findings also appear under their statement in Flow. |
 
 Click any object chip to **focus** on it everywhere. Flow is then filtered to the statements that touch it, its code is highlighted, and the detail panel lists its full timeline. Keyboard: `↑/↓` (or `j/k`) to step through statements, `1–5` to switch tabs, `Esc` to clear.
 
@@ -68,10 +69,22 @@ index.html              the app
 css/app.css             styles (follows the system light/dark setting)
 js/analyzer.js          tokenizer, statement splitter, object/operation extraction (also runs in Node)
 js/project.js           cross-file index: calls, callers, triggers, views (also runs in Node)
+js/review.js            plain-English summary + review checks (also runs in Node)
 js/graph.js             data-flow graph layout + SVG rendering
 js/app.js               UI
 js/sample.js            embedded copy of samples/*.sql (regenerate: node tools-build-sample.js)
 tests/analyzer.test.js  run with: node tests/analyzer.test.js
 ```
 
-URL options: `index.html#sample&tab=lifecycle` opens the sample on a specific tab (`flow`, `lifecycle`, `graph`, `objects`, `insights`, `project`).
+URL options: `index.html#sample&tab=lifecycle` opens the sample on a specific tab (`summary`, `flow`, `lifecycle`, `graph`, `objects`, `insights`, `project`).
+
+## Review checks
+
+| Category | Checks |
+|---|---|
+| Likely bugs | `= NULL` / `<> NULL` comparisons · `VARCHAR`/`NVARCHAR`/`CHAR` without a length (1 char, or 30 in CAST/CONVERT) · `@@ROWCOUNT` read after a SET/PRINT/IF/COMMIT has reset it · `@@IDENTITY` · `TOP` without `ORDER BY` · `NOT IN (SELECT …)` · temp objects used after DROP or created twice |
+| Data safety & errors | UPDATE/DELETE without WHERE · BEGIN TRAN with no TRY/CATCH and XACT_ABORT off · CATCH that doesn't re-throw · ROLLBACK not guarded by `@@TRANCOUNT` · several permanent-table writes with no transaction · writes outside the procedure's transaction · `NOLOCK` · string parameters concatenated into dynamic SQL (SQL injection) |
+| Performance | functions wrapped around columns in WHERE/JOIN ON (`YEAR(col) = …`, `ISNULL(col, …) = …`) · `LIKE '%…'` · `IF (SELECT COUNT(*) …) > 0` · row-by-row cursors · cursors without `LOCAL FAST_FORWARD` |
+| Maintainability | `INSERT … SELECT *` · `SELECT *` result sets · missing `SET NOCOUNT ON` · unused parameters |
+
+Checks work from the script text alone: they can't see table schemas, indexes or data, so a finding is a prompt to look, not a verdict. Implicit type conversions aren't checked because column types of existing tables aren't known.

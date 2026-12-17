@@ -50,7 +50,7 @@
     database: { label: 'database', group: 'Databases' },
   };
   const LIFECYCLE_KINDS = ['temp', 'global', 'tablevar', 'tvp', 'table', 'view', 'cursor'];
-  const TABS = ['flow', 'lifecycle', 'graph', 'objects', 'insights', 'project'];
+  const TABS = ['summary', 'flow', 'lifecycle', 'graph', 'objects', 'insights', 'project'];
   const SQL_KEYWORDS = new Set(('ADD ALL ALTER AND ANY AS ASC AUTHORIZATION BACKUP BEGIN BETWEEN BREAK BY CASCADE CASE CATCH CHECK ' +
     'CLOSE CLUSTERED COLUMN COMMIT CONSTRAINT CONTINUE CREATE CROSS CURSOR DATABASE DEALLOCATE DECLARE DEFAULT DELETE DESC ' +
     'DISTINCT DROP ELSE END EXCEPT EXEC EXECUTE EXISTS FETCH FOR FOREIGN FROM FULL FUNCTION GO GOTO GRANT GROUP HAVING IDENTITY ' +
@@ -80,7 +80,9 @@
     drawerExpanded: new Set(),
     drawerList: [],
     mode: 'view',
-    tab: 'flow',
+    tab: 'summary',
+    insightCat: 'all',
+    muted: new Set(JSON.parse(localStorage.getItem('sqlviewer.muted') || '[]')),
     selStmt: null,
     selObj: null,
     showMinor: false,
@@ -112,6 +114,23 @@
     t.hidden = false;
     clearTimeout(toast.timer);
     toast.timer = setTimeout(() => { t.hidden = true; }, ms || 3500);
+  }
+
+  /** Analyzer insights (categorised, live) + review findings, minus muted rules. */
+  function findings(r, withMuted) {
+    if (!r) return [];
+    const Rv = window.SqlReview;
+    const out = r.insights.map(it => {
+      const c = Rv ? Rv.categorize(it) : { cat: 'lifecycle', rule: 'lifecycle', title: '' };
+      return { level: it.level, cat: c.cat, rule: c.rule, title: c.title, stmt: it.stmt, key: it.key, message: it.message.replace(/^Line \d+: /, ''), resolvedBy: it.resolvedBy, why: c.why || '' };
+    }).concat((r.review || []).map(f => Object.assign({ title: (Rv.RULES[f.rule] || {}).title }, f)));
+    const list = withMuted ? out : out.filter(f => !state.muted.has(f.rule));
+    return list.sort((a, b) => (a.level === b.level ? (a.stmt ?? -1) - (b.stmt ?? -1) : a.level === 'warn' ? -1 : 1));
+  }
+  function reviewByStmt(r) {
+    const m = new Map();
+    (r.review || []).forEach(f => { if (f.stmt != null && !state.muted.has(f.rule)) { if (!m.has(f.stmt)) m.set(f.stmt, []); m.get(f.stmt).push(f); } });
+    return m;
   }
 
   function chip(key, extra) {
@@ -240,6 +259,7 @@
     try {
       f.result = window.SqlAnalyzer.analyze(f.sql);
       f.result.objectMap = new Map(f.result.objects.map(o => [o.key, o]));
+      try { f.result.review = window.SqlReview ? window.SqlReview.check(f.result) : []; } catch (err) { console.error(err); f.result.review = []; }
       f.result.ms = Math.round(performance.now() - t0);
       f.error = null;
     } catch (err) {
@@ -390,7 +410,7 @@
     const touchedTables = r.objects.filter(o => o.kind === 'table');
     const writtenTables = touchedTables.filter(o => o.events.some(e => ['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TRUNCATE'].includes(e.op)));
     const oc = r.stats.opCounts;
-    const warn = r.insights.filter(i => i.level === 'warn').length;
+    const warn = findings(r).filter(i => i.level === 'warn').length;
     const card = (n, label, cls, tab, tip) => `<button class="card ${cls || ''}" data-goto="${tab || ''}"${tip ? ` data-tip="${esc(tip)}"` : ''}><b>${n}</b><span>${label}</span></button>`;
     el.innerHTML = [
       card(r.stats.statements, `statements`, '', 'flow', `${r.stats.dataChanging} statements change data\n${r.stats.lines} lines analyzed in ${r.ms} ms`),
@@ -406,11 +426,12 @@
 
   function renderTabs() {
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === state.tab));
-    const n = R() ? R().insights.length : 0;
+    const fl = R() ? findings(R()) : [];
+    const n = fl.length;
     const fc = $('#tab-file-count');
     if (fc) fc.textContent = state.files.length > 1 ? state.files.length : '';
     $('#insight-count').textContent = n ? n : '';
-    $('#insight-count').classList.toggle('warn', !!(R() && R().insights.some(i => i.level === 'warn')));
+    $('#insight-count').classList.toggle('warn', fl.some(i => i.level === 'warn'));
   }
 
   function renderToolbar() {
@@ -445,6 +466,7 @@
     body.className = 'tab-body tab-' + state.tab;
     if (state.tab !== 'graph') graphCtl = null;
     switch (state.tab) {
+      case 'summary': renderSummaryTab(body); break;
       case 'flow': renderFlow(body); break;
       case 'lifecycle': renderLifecycle(body); break;
       case 'graph': renderGraph(body); break;
@@ -619,6 +641,7 @@
     const q = state.search.trim().toLowerCase();
     const rows = [];
     const visible = [];
+    flowReview = reviewByStmt(r);
     for (const s of r.statements) {
       if (s.minor && !state.showMinor) continue;
       if (state.selObj && !touches(s, state.selObj)) continue;
@@ -636,31 +659,34 @@
     if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
 
+  let flowReview = null;
   function flowRow(s, showCtx) {
     const sel = state.selStmt === s.index ? ' sel' : '';
     const depth = showCtx ? 0 : Math.max(0, s.depth - (s.ctx[0] && s.ctx[0].kind === 'ROUTINE' ? 1 : 0));
     const indent = `<span class="indent" style="width:${depth * 18}px"></span>`;
     const line = `<span class="row-line">${s.line}</span>`;
     const ctx = showCtx && s.ctx.length ? `<div class="row-ctx">${ctxText(s).map(esc).join(' › ')}</div>` : '';
-    const warn = s.warnings.length ? s.warnings.map(w => `<div class="row-warn">⚠ ${esc(w)}</div>`).join('') : '';
+    const rv = (flowReview && flowReview.get(s.index)) || [];
+    const warn = (s.warnings.length ? s.warnings.map(w => `<div class="row-warn">⚠ ${esc(w)}</div>`).join('') : '') +
+      rv.map(f => `<div class="row-${f.level === 'warn' ? 'warn' : 'tip'}" data-tip="${esc(f.why)}">${f.level === 'warn' ? '⚠' : '💡'} ${esc(f.message)}</div>`).join('');
     const note = s.notes.length ? s.notes.map(w => `<div class="row-note">${esc(w)}</div>`).join('') : '';
 
     if (s.type === 'MARK') {
-      return `<div class="row ctrl mark${sel}" data-i="${s.index}">${line}${indent}<div class="row-main"><span class="kw">${esc(s.mark)}</span>${ctx}</div></div>`;
+      return `<div class="row ctrl mark${sel}" data-i="${s.index}">${line}${indent}<div class="row-main"><span class="kw">${esc(s.mark)}</span>${warn}${ctx}</div></div>`;
     }
     if (s.category === 'control') {
       const checks = s.ops.filter(e => e.op === 'CHECK').map(e => chip(e.key)).join(' ');
       const reads = s.reads.length ? ` <span class="verb">reads</span> ${s.reads.map(k => chip(k)).join(' ')}` : '';
-      return `<div class="row ctrl${sel}" data-i="${s.index}">${line}${indent}<div class="row-main"><div class="row-ops"><span class="kw">${s.type === 'WHILE' ? '⟳ WHILE' : '⑂ IF'}</span> <code>${esc(s.cond)}</code>${checks ? ` <span class="verb">checks</span> ${checks}` : ''}${reads}</div>${ctx}</div></div>`;
+      return `<div class="row ctrl${sel}" data-i="${s.index}">${line}${indent}<div class="row-main"><div class="row-ops"><span class="kw">${s.type === 'WHILE' ? '⟳ WHILE' : '⑂ IF'}</span> <code>${esc(s.cond)}</code>${checks ? ` <span class="verb">checks</span> ${checks}` : ''}${reads}</div>${warn}${ctx}</div></div>`;
     }
     if (s.category === 'routine') {
       const def = s.ops.find(e => e.op === 'DEFINE');
       const o = def ? objOf(def.key) : null;
       const params = (s.params || []).map(p => `<span class="param${p.flags.includes('READONLY') ? ' tvp' : ''}" data-tip="${esc(p.type + (p.flags.length ? ' ' + p.flags.join(' ') : ''))}">${esc(p.name)}</span>`).join('');
-      return `<div class="row routine${sel}" data-i="${s.index}">${line}<div class="row-main"><div class="row-ops">${badge((def && def.routineKind) || 'PROCEDURE', 'routine')} <b>${esc(o ? o.name : '')}</b></div>${params ? `<div class="row-sub params">${params}</div>` : ''}${note}</div></div>`;
+      return `<div class="row routine${sel}" data-i="${s.index}">${line}<div class="row-main"><div class="row-ops">${badge((def && def.routineKind) || 'PROCEDURE', 'routine')} <b>${esc(o ? o.name : '')}</b></div>${params ? `<div class="row-sub params">${params}</div>` : ''}${warn}${note}</div></div>`;
     }
     if (s.category === 'tran') {
-      return `<div class="row tran${sel}" data-i="${s.index}">${line}${indent}<div class="row-main"><div class="row-ops">${badge(s.tran === 'BEGIN' ? 'BEGIN TRAN' : s.tran, 'tran')}</div>${ctx}</div></div>`;
+      return `<div class="row tran${sel}" data-i="${s.index}">${line}${indent}<div class="row-main"><div class="row-ops">${badge(s.tran === 'BEGIN' ? 'BEGIN TRAN' : s.tran, 'tran')}</div>${warn}${ctx}</div></div>`;
     }
 
     const lines = opLines(s);
@@ -836,13 +862,113 @@
 
   function renderInsights(body) {
     const r = R();
-    if (!r.insights.length) { body.innerHTML = '<div class="empty-note">Nothing suspicious found. Every temp object is created before it is used and dropped (or scoped) properly.</div>'; return; }
-    body.innerHTML = `<ul class="insights">${r.insights.map((it, idx) => {
-      const ln = it.stmt != null ? `<a class="lnk" data-i="${it.stmt}">line ${r.statements[it.stmt].line}</a>` : '';
-      const caller = it.resolvedBy ? openLink(it.resolvedBy.fileIdx, it.resolvedBy.stmt, 'open caller ↗') : '';
-      return `<li class="ins-${it.level}" data-ins="${idx}"><span class="ins-icon">${it.level === 'warn' ? '⚠' : 'ℹ'}</span><span class="ins-msg">${esc(it.message)}</span>${it.key ? chip(it.key) : ''}${ln}${caller}</li>`;
-    }).join('')}</ul>`;
+    const all = findings(r, true);
+    const list = all.filter(f => !state.muted.has(f.rule));
+    const cats = (window.SqlReview ? window.SqlReview.CATEGORIES : [{ id: 'lifecycle', label: 'Temp tables & cursors' }]);
+    const counts = {};
+    list.forEach(f => { counts[f.cat] = (counts[f.cat] || 0) + 1; });
+    if (state.insightCat !== 'all' && !counts[state.insightCat]) state.insightCat = 'all';
+    const warnN = list.filter(f => f.level === 'warn').length;
+    const filt = `<div class="seg ins-seg">
+      <button data-ins-cat="all" class="${state.insightCat === 'all' ? 'on' : ''}">All <b>${list.length}</b></button>
+      ${cats.filter(c => counts[c.id]).map(c => `<button data-ins-cat="${c.id}" class="${state.insightCat === c.id ? 'on' : ''}">${esc(c.label)} <b>${counts[c.id]}</b></button>`).join('')}
+      <span class="spacer"></span><span class="det">${warnN ? `⚠ ${warnN} to check · ` : ''}💡 ${list.length - warnN} worth a look</span></div>`;
+    const item = f => {
+      const ln = f.stmt != null && r.statements[f.stmt] ? `<a class="lnk" data-i="${f.stmt}">line ${r.statements[f.stmt].line}</a>` : '';
+      const caller = f.resolvedBy ? openLink(f.resolvedBy.fileIdx, f.resolvedBy.stmt, 'open caller ↗') : '';
+      const why = f.why ? `<details class="why"><summary>why</summary>${esc(f.why)}</details>` : '';
+      const mute = f.rule && f.rule !== 'lifecycle' ? `<button class="mute" data-mute="${esc(f.rule)}" data-tip="Hide every “${esc(f.title || f.rule)}” finding (in all files)">mute</button>` : '';
+      return `<li class="ins-${f.level}"><span class="ins-icon">${f.level === 'warn' ? '⚠' : '💡'}</span><div class="ins-body"><span class="ins-msg">${esc(f.message)}</span>${f.key ? ' ' + chip(f.key) : ''}${why}</div><span class="ins-side">${ln}${caller}${mute}</span></li>`;
+    };
+    let html = filt;
+    if (!list.length) html += '<div class="empty-note">Nothing to flag. Temp objects are created before use and cleaned up, and none of the review checks matched.</div>';
+    cats.forEach(c => {
+      if (state.insightCat !== 'all' && state.insightCat !== c.id) return;
+      const xs = list.filter(f => f.cat === c.id);
+      if (!xs.length) return;
+      html += `<h3 class="ins-h">${esc(c.label)} <span class="count">${xs.length}</span></h3><ul class="insights">${xs.map(item).join('')}</ul>`;
+    });
+    if (state.muted.size) {
+      const R2 = window.SqlReview ? window.SqlReview.RULES : {};
+      html += `<div class="muted-rules">Muted: ${[...state.muted].map(id => `<button class="chip" data-unmute="${esc(id)}" data-tip="Show these again">${esc((R2[id] || {}).title || id)} ✕</button>`).join(' ')}</div>`;
+    }
+    body.innerHTML = html;
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Summary                                                             */
+  /* ------------------------------------------------------------------ */
+
+  function segHtml(segs) {
+    return segs.map(x => {
+      if (typeof x === 'string') return esc(x);
+      if (x.k) return chip(x.k);
+      if (x.s != null) return `<a class="lnk" data-i="${x.s}">${esc(x.label || 'line ' + R().statements[x.s].line)}</a>`;
+      return '';
+    }).join('');
+  }
+
+  function renderSummaryTab(body) {
+    const r = R();
+    if (!window.SqlReview) { body.innerHTML = '<div class="empty-note">Summary unavailable.</div>'; return; }
+    if (!r._summary) Object.defineProperty(r, '_summary', { value: window.SqlReview.summarize(r), writable: true });
+    const units = r._summary;
+    if (!units.length) { body.innerHTML = '<div class="empty-note">Nothing to summarise — the script has no statements that change or return data.</div>'; return; }
+    const all = findings(r);
+    const KIND_CLS = { procedure: 'proc', function: 'function', trigger: 'trigger', view: 'view', script: 'table' };
+    const lineLink = (i, txt) => `<a class="lnk sum-ln" data-i="${i}">${esc(txt || 'L' + r.statements[i].line)}</a>`;
+    let html = '<div class="sumtab">';
+    if (units.length > 2) {
+      html += `<nav class="sum-toc">${units.map((u, i) => `<a class="xlink" data-sum-jump="${i}">${esc(u.kindWord === 'This script' ? 'Script' : u.name)}</a>`).join('')}</nav>`;
+    }
+    units.forEach((u, ui) => {
+      const stmts = new Set(u.header != null ? [u.header] : []);
+      r.statements.forEach(s => {
+        const inUnit = u.kind === 'script' ? !(s.ctx[0] && s.ctx[0].kind === 'ROUTINE') && s.category !== 'routine'
+          : (s.ctx[0] && s.ctx[0].kind === 'ROUTINE' && s.ctx[0].line === u.line);
+        if (inUnit) stmts.add(s.index);
+      });
+      const fs = all.filter(f => f.stmt != null && stmts.has(f.stmt));
+      const warns = fs.filter(f => f.level === 'warn');
+      const tips = fs.filter(f => f.level !== 'warn');
+      const title = u.header != null ? lineLink(u.header, u.name) : esc(u.name);
+      const params = u.params.length ? `<div class="sum-params">${u.params.map(p => `<span class="param"><b>${esc(p.name)}</b> ${esc(p.type || '')}${p.flags && p.flags.length ? ' <i>' + esc(p.flags.join(' ')) + '</i>' : ''}</span>`).join('')}</div>` : '';
+      html += `<section class="sum-unit" id="sum-u-${ui}">
+        <header class="sum-title"><span class="sum-kind k-${KIND_CLS[u.kind] || 'table'}">${esc(u.kind === 'script' ? 'script' : u.kind)}</span><h2>${title}</h2>${u.header != null ? `<span class="det">line ${u.line}</span>` : ''}</header>
+        ${params}
+        <p class="sum-head">${segHtml(u.headline)}</p>`;
+      if (fs.length) {
+        const top = (warns.length ? warns : tips).slice(0, 4);
+        html += `<div class="sum-review ${warns.length ? 'has-warn' : ''}">
+          <div class="sum-review-h"><b>Review</b> ${warns.length ? `<span class="pill warn">⚠ ${warns.length} to check</span>` : ''}${tips.length ? `<span class="pill">💡 ${tips.length} worth a look</span>` : ''}<span class="spacer"></span><a class="xlink" data-goto="insights">all findings →</a></div>
+          <ul>${top.map(f => `<li class="ins-${f.level}" data-tip="${esc(f.why || '')}">${f.level === 'warn' ? '⚠' : '💡'} ${esc(f.message)} ${f.stmt != null ? lineLink(f.stmt) : ''}</li>`).join('')}</ul></div>`;
+      }
+      if (u.steps.length) {
+        html += `<h3>What it does, step by step</h3><ol class="sum-steps">${u.steps.map(st => `<li>
+          ${st.parts.map(p => `<span class="sum-part">${segHtml(p.segs)}${p.where ? ` <code class="sum-where" data-tip="${esc(p.where)}">${esc(p.where)}</code>` : ''} ${lineLink(p.stmt)}</span>`).join('<span class="sum-then"></span>')}
+          ${st.tags.length ? `<span class="sum-tags">${st.tags.map(t => `<span class="sum-tag t-${t.t}">${esc(t.text)}</span>`).join('')}</span>` : ''}
+        </li>`).join('')}</ol>`;
+      }
+      if (u.tran.length) html += `<h3>Transactions &amp; errors</h3><ul class="sum-tran">${u.tran.map(t => `<li>${segHtml(t)}</li>`).join('')}</ul>`;
+      const f = u.facts;
+      const OPL = { INSERT: 'insert', UPDATE: 'update', DELETE: 'delete', MERGE: 'merge', TRUNCATE: 'delete', CREATE: 'create', DROP: 'drop', ALTER: 'create' };
+      const facts = [];
+      if (f.writes.length) facts.push(`<div class="fact-h">Changes</div><div class="fact-v">${f.writes.map(w => `<div class="sum-w">${chip(w.k)} ${w.ops.map(o => badge(o, OPL[o] || 'read')).join(' ')} <span class="det">${w.stmts.slice(0, 6).map(i => lineLink(i)).join(' ')}${w.stmts.length > 6 ? ' …' : ''}</span></div>`).join('')}</div>`);
+      if (f.reads.length) facts.push(`<div class="fact-h">Reads</div><div class="fact-v">${f.reads.map(k => chip(k)).join(' ')}</div>`);
+      if (f.temps.length) facts.push(`<div class="fact-h">Temporary</div><div class="fact-v">${f.temps.map(k => chip(k)).join(' ')}</div>`);
+      if (f.calls.length) facts.push(`<div class="fact-h">Calls</div><div class="fact-v">${f.calls.map(c => {
+        const rt = state.project && state.project.routines.get(c.k);
+        return `<div class="sum-w">${rt ? routineLink(rt, rt.name) : chip(c.k)} ${lineLink(c.s)}${rt ? ` <span class="det">— ${routineSummary(rt)}</span>` : ' <span class="det">— not in the loaded files</span>'}</div>`;
+      }).join('')}</div>`);
+      if (f.results.length) facts.push(`<div class="fact-h">Returns</div><div class="fact-v">${f.results.map(i => `<div class="sum-w">${plural2(r.statements[i].reads.length, 'source')}: ${r.statements[i].reads.map(k => chip(k)).join(' ')} ${lineLink(i)}</div>`).join('')}</div>`);
+      if (f.dynamic.length) facts.push(`<div class="fact-h">Dynamic SQL</div><div class="fact-v">${f.dynamic.map(i => lineLink(i)).join(' ')}</div>`);
+      if (facts.length) html += `<h3>At a glance</h3><div class="sum-facts">${facts.join('')}</div>`;
+      html += '</section>';
+    });
+    html += '</div>';
+    body.innerHTML = html;
+  }
+  const plural2 = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
   /* ------------------------------------------------------------------ */
   /* Cross-file helpers                                                  */
@@ -923,7 +1049,7 @@
   /* File switcher                                                       */
   /* ------------------------------------------------------------------ */
 
-  function fileWarnCount(f) { return f.result ? f.result.insights.filter(i => i.level === 'warn').length : 0; }
+  function fileWarnCount(f) { return f.result ? findings(f.result).filter(i => i.level === 'warn').length : 0; }
 
   function renderFileBar() {
     const f = cur();
@@ -1494,6 +1620,17 @@
         selectObj(!inDrawer && state.selObj === objEl.dataset.obj && state.selStmt == null ? null : objEl.dataset.obj);
         return;
       }
+      const ic = t.closest('[data-ins-cat]');
+      if (ic) { state.insightCat = ic.dataset.insCat; renderTab(); return; }
+      const mu = t.closest('[data-mute]') || t.closest('[data-unmute]');
+      if (mu) {
+        if (mu.dataset.mute) state.muted.add(mu.dataset.mute); else state.muted.delete(mu.dataset.unmute);
+        localStorage.setItem('sqlviewer.muted', JSON.stringify([...state.muted]));
+        renderSummary(); renderTabs(); renderTab(); if (typeof renderFileBar === 'function') renderFileBar();
+        return;
+      }
+      const sj = t.closest('[data-sum-jump]');
+      if (sj) { const el = document.getElementById('sum-u-' + sj.dataset.sumJump); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
       if (t.closest('[data-drawer-close]')) { state.selObj = null; state.selEdge = null; state.selStmt = null; refreshSelection(false); return; }
       const df = t.closest('[data-drawer-filter]');
       if (df) { state.drawerFilter = df.dataset.drawerFilter; state.drawerLimit = 40; renderDrawer(true); return; }
@@ -1551,7 +1688,7 @@
       if (inField) return;
       if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); moveSelection(1); }
       if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); moveSelection(-1); }
-      if (/^[1-6]$/.test(e.key)) { state.tab = TABS[+e.key - 1]; renderTabs(); renderTab(); }
+      if (/^[1-7]$/.test(e.key)) { state.tab = TABS[+e.key - 1]; renderTabs(); renderTab(); }
     });
 
     // tooltips

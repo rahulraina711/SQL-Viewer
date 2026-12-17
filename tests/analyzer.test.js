@@ -247,5 +247,103 @@ test('project: calls, triggers, views and caller-created temp tables across file
   assert.ok(edges.includes('sales>salesaudit'), edges.join(' '));
 });
 
+/* ---------------- review checks & summary ---------------- */
+const Review = require('../js/review.js');
+const rules = sql => Review.check(analyze(sql)).map(f => f.rule);
+const has = (sql, rule) => assert.ok(rules(sql).includes(rule), `expected ${rule} in ${JSON.stringify(rules(sql))}\n      for: ${sql}`);
+const hasNot = (sql, rule) => assert.ok(!rules(sql).includes(rule), `did not expect ${rule}\n      for: ${sql}`);
+
+test('review: = NULL in filters, but not in SET assignments', () => {
+  has('SELECT a FROM t WHERE b = NULL', 'eq-null');
+  has('IF @x <> NULL PRINT 1', 'eq-null');
+  hasNot('UPDATE t SET a = NULL WHERE b = 1', 'eq-null');
+  hasNot('SELECT a FROM t WHERE b IS NULL', 'eq-null');
+  hasNot('DECLARE @x INT = NULL', 'eq-null');
+});
+
+test('review: string types without a length', () => {
+  has("DECLARE @s VARCHAR = 'abcdef'", 'str-no-len');
+  has('SELECT CAST(a AS NVARCHAR) FROM t', 'str-no-len');
+  has('SELECT CONVERT(VARCHAR, a) FROM t', 'str-no-len');
+  hasNot('DECLARE @s VARCHAR(20)', 'str-no-len');
+  hasNot('SELECT CHAR(65), NCHAR(66)', 'str-no-len');
+  hasNot('DECLARE @s NVARCHAR(MAX)', 'str-no-len');
+});
+
+test('review: functions on columns in WHERE/ON are non-sargable', () => {
+  has('SELECT a FROM t WHERE YEAR(d) = 2024', 'non-sargable');
+  has('SELECT a FROM t WHERE ISNULL(t.flag, 0) = 1', 'non-sargable');
+  has('SELECT a FROM t JOIN u ON CONVERT(DATE, t.d) = u.d', 'non-sargable');
+  hasNot('SELECT a FROM t WHERE d >= DATEADD(day, -1, @x)', 'non-sargable');
+  hasNot('SELECT YEAR(d) FROM t WHERE d >= @x', 'non-sargable');
+});
+
+test('review: @@ROWCOUNT, @@IDENTITY, TOP, NOT IN, LIKE, COUNT(*)', () => {
+  has("UPDATE t SET a = 1 WHERE b = 2\nPRINT 'done'\nIF @@ROWCOUNT = 0 RETURN", 'rowcount');
+  hasNot('UPDATE t SET a = 1 WHERE b = 2\nSET @n = @@ROWCOUNT', 'rowcount');
+  hasNot('UPDATE t SET a = 1 WHERE b = 2\nIF @@ROWCOUNT = 0 RETURN', 'rowcount');
+  has('INSERT INTO t (a) VALUES (1)\nSELECT @id = @@IDENTITY', 'identity');
+  has('SELECT TOP 10 a FROM t', 'top-no-order');
+  hasNot('SELECT TOP 10 a FROM t ORDER BY a', 'top-no-order');
+  hasNot('IF EXISTS (SELECT TOP 1 a FROM t) PRINT 1', 'top-no-order');
+  has('SELECT a FROM t WHERE id NOT IN (SELECT id FROM u)', 'not-in-null');
+  has("SELECT a FROM t WHERE name LIKE '%son'", 'leading-wildcard');
+  hasNot("SELECT a FROM t WHERE name LIKE 'son%'", 'leading-wildcard');
+  has('IF (SELECT COUNT(*) FROM t WHERE a = 1) > 0 PRINT 1', 'count-exists');
+});
+
+test('review: SELECT * in INSERT and result sets; SELECT * INTO is fine', () => {
+  has('INSERT INTO dbo.Target SELECT * FROM dbo.Src', 'select-star-insert');
+  has('SELECT * FROM dbo.Src', 'select-star');
+  hasNot('SELECT * INTO #copy FROM dbo.Src', 'select-star');
+  hasNot('SELECT * INTO #copy FROM dbo.Src', 'select-star-insert');
+  hasNot('IF EXISTS (SELECT * FROM t) PRINT 1', 'select-star');
+});
+
+test('review: transactions, CATCH and ROLLBACK', () => {
+  has('CREATE PROCEDURE p AS\nBEGIN\nBEGIN TRAN\nUPDATE a SET x = 1 WHERE id = 1\nCOMMIT\nEND', 'tran-no-catch');
+  hasNot('CREATE PROCEDURE p AS\nBEGIN\nSET XACT_ABORT ON\nBEGIN TRAN\nUPDATE a SET x = 1 WHERE id = 1\nCOMMIT\nEND', 'tran-no-catch');
+  const swallow = 'CREATE PROCEDURE p AS\nBEGIN\nBEGIN TRY\nBEGIN TRAN\nUPDATE a SET x = 1 WHERE id = 1\nCOMMIT\nEND TRY\nBEGIN CATCH\nROLLBACK\nINSERT INTO dbo.Err (m) VALUES (ERROR_MESSAGE())\nEND CATCH\nEND';
+  has(swallow, 'catch-swallow');
+  has(swallow, 'rollback-unguarded');
+  const good = swallow.replace('ROLLBACK', 'IF @@TRANCOUNT > 0 ROLLBACK').replace('END CATCH', ';THROW\nEND CATCH');
+  hasNot(good, 'catch-swallow');
+  hasNot(good, 'rollback-unguarded');
+  has('CREATE PROCEDURE p AS\nBEGIN\nUPDATE a SET x = 1 WHERE id = 1\nUPDATE b SET y = 1 WHERE id = 1\nEND', 'no-tran');
+});
+
+test('review: SQL injection only for unquoted string parameters', () => {
+  has("CREATE PROCEDURE p @t NVARCHAR(100) AS\nBEGIN\nDECLARE @sql NVARCHAR(MAX)\nSET @sql = N'SELECT * FROM ' + @t\nEXEC sp_executesql @sql\nEND", 'injection');
+  has("CREATE PROCEDURE p @w VARCHAR(100) AS\nBEGIN\nEXEC ('SELECT a FROM t WHERE ' + @w)\nEND", 'injection');
+  hasNot("CREATE PROCEDURE p @t NVARCHAR(100) AS\nBEGIN\nDECLARE @sql NVARCHAR(MAX)\nSET @sql = N'SELECT * FROM ' + QUOTENAME(@t)\nEXEC sp_executesql @sql\nEND", 'injection');
+  hasNot("CREATE PROCEDURE p @id INT AS\nBEGIN\nDECLARE @sql NVARCHAR(MAX)\nSET @sql = N'SELECT a FROM t WHERE id = @id'\nEXEC sp_executesql @sql, N'@id INT', @id = @id\nEND", 'injection');
+});
+
+test('review: NOCOUNT, unused parameters, cursors, NOLOCK', () => {
+  has('CREATE PROCEDURE p @a INT, @b INT AS\nBEGIN\nSELECT x FROM t WHERE id = @a\nEND', 'unused-param');
+  has('CREATE PROCEDURE p AS\nBEGIN\nUPDATE t SET a = 1 WHERE b = 1\nSELECT 1\nEND', 'nocount');
+  hasNot('CREATE PROCEDURE p AS\nBEGIN\nSET NOCOUNT ON\nUPDATE t SET a = 1 WHERE b = 1\nEND', 'nocount');
+  has('DECLARE c CURSOR FOR SELECT a FROM t\nOPEN c', 'cursor-options');
+  hasNot('DECLARE c CURSOR LOCAL FAST_FORWARD FOR SELECT a FROM t\nOPEN c', 'cursor-options');
+  const f = Review.check(analyze('SELECT a FROM dbo.Orders o WITH (NOLOCK) JOIN x ON x.id = o.id')).find(x => x.rule === 'nolock');
+  assert.ok(f && /dbo\.Orders/.test(f.message), f && f.message);
+});
+
+test('summary: sample procedure in plain English', () => {
+  const r = analyze(fs.readFileSync(path.join(__dirname, '..', 'samples', 'sample-procedure.sql'), 'utf8'));
+  const sum = Review.summarize(r);
+  const p = sum.find(u => u.kind === 'procedure');
+  assert.ok(p, 'procedure unit');
+  const text = segs => segs.map(x => (typeof x === 'string' ? x : x.k || x.label || '')).join('');
+  const head = text(p.headline);
+  assert.ok(/changes 6 permanent tables/.test(head), head);
+  assert.ok(/returns 2 result sets/.test(head), head);
+  const steps = p.steps.map(st => st.parts.map(x => text(x.segs)).join('; '));
+  assert.ok(steps.some(x => /^Creates and loads #orders from orders/.test(x)), steps.join('\n'));
+  assert.ok(steps.some(x => /^Cleans up: drops/.test(x)), steps.join('\n'));
+  const tran = p.tran.map(text).join(' ');
+  assert.ok(/run in one transaction inside TRY/.test(tran) && /rolls back/.test(tran) && /re-throws/.test(tran), tran);
+});
+
 console.log(`${passed} passed, ${failures.length} failed`);
 if (failures.length) { console.log('\n' + failures.map(f => '✗ ' + f).join('\n')); process.exit(1); }

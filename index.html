@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQL Viewer — see what a script does</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6M4.5 11.5v6c0 1.7 3.4 3 7.5 3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 17.5h6m-2.5-2.5 2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="brand-name">SQL Viewer</span>
+      <span class="brand-sub">what goes in, what changes, what gets created &amp; dropped</span>
+    </div>
+    <div class="actions">
+      <button id="btn-open" class="btn" title="Open one or more .sql files (or drop them anywhere)">Open files</button>
+      <button id="btn-folder" class="btn" title="Open every .sql file in a folder">Open folder</button>
+      <button id="btn-edit" class="btn" title="Paste or edit SQL">Paste / edit</button>
+      <button id="btn-sample" class="btn ghost">Load sample</button>
+      <button id="btn-clear" class="btn ghost">Clear</button>
+      <input id="file-input" type="file" multiple accept=".sql,.txt,.prc,.tab,.vw,.fnc,.trg,.pkb,.pks,.ddl,text/plain" hidden>
+      <input id="folder-input" type="file" webkitdirectory multiple hidden>
+    </div>
+  </header>
+
+  <main class="layout" id="layout">
+    <section class="pane code-pane">
+      <div class="pane-head">
+        <div class="file-picker">
+          <button id="file-btn" class="file-btn" title="Switch file"><span class="file-name" id="file-name">untitled.sql</span><span class="file-count" id="file-count"></span><span class="caret">▾</span></button>
+          <div id="file-pop" class="file-pop" hidden>
+            <input id="file-filter" type="search" placeholder="Filter files…" autocomplete="off">
+            <div id="file-list" class="file-list"></div>
+            <div class="file-pop-foot">
+              <button class="btn small" data-act="add-files">+ Add files</button>
+              <button class="btn small" data-act="add-folder">+ Add folder</button>
+              <button class="btn small ghost" data-act="new-file">+ New / paste</button>
+            </div>
+          </div>
+        </div>
+        <button id="file-prev" class="btn small ghost" title="Previous file" hidden>‹</button>
+        <button id="file-next" class="btn small ghost" title="Next file" hidden>›</button>
+        <span class="muted" id="code-meta"></span>
+        <span class="spacer"></span>
+        <button id="btn-view" class="btn small primary" hidden>Done — visualize</button>
+      </div>
+      <div class="code-wrap">
+        <textarea id="editor" spellcheck="false" placeholder="Paste a SQL script or stored procedure here…&#10;&#10;Tip: you can also drop a .sql file anywhere on the page." hidden></textarea>
+        <div id="code-view" class="code-view" tabindex="0"></div>
+      </div>
+    </section>
+
+    <div class="splitter" id="splitter" title="Drag to resize"></div>
+
+    <section class="pane viz-pane">
+      <div id="summary" class="summary"></div>
+      <nav class="tabs" id="tabs">
+        <button data-tab="flow" class="active">Flow</button>
+        <button data-tab="lifecycle">Lifecycle</button>
+        <button data-tab="graph">Data flow</button>
+        <button data-tab="objects">Objects</button>
+        <button data-tab="insights">Insights <span class="count" id="insight-count"></span></button>
+        <button data-tab="project">Project <span class="count" id="tab-file-count"></span></button>
+      </nav>
+      <div class="toolbar" id="toolbar"></div>
+      <div class="tab-body" id="tab-body"></div>
+      <aside class="detail" id="detail" hidden></aside>
+    </section>
+  </main>
+
+  <div id="drop-overlay" class="drop-overlay" hidden><div>Drop .sql files or a folder to visualize them</div></div>
+  <div id="tooltip" class="tooltip" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="js/analyzer.js"></script>
+  <script src="js/sample.js"></script>
+  <script src="js/project.js"></script>
+  <script src="js/graph.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
